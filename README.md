@@ -46,4 +46,10 @@ a janela principal fica lado a lado; comandos, painéis e diálogos flutuam.
 Para o visual do Windows, copie `segoe*.ttf` e `seguisym.ttf` de uma instalação do Windows
 (observe a licença) para `~/.local/share/rhino-no-linux/home/.wine-rhino9/drive_c/windows/Fonts/`.
 
+## Teste
+
+Com o Rhino fechado, `./tests/testar.sh` abre o programa, modela uma caixa, salva e relê o
+arquivo, exporta, captura a vista, grava uma definição do Grasshopper e fecha. Os
+resultados ficam em `~/Rhino/teste`.
+
 Problemas conhecidos: [docs/PROBLEMAS.md](docs/PROBLEMAS.md).

@@ -180,7 +180,8 @@ ja_aberto() {
 
 # Um wineserver que sobrou de uma sessão anterior também pertence a outro isolamento.
 encerrar_sobras() {
-    local padrao='wine-rhino/.*wineserver' i
+    # ancorado no fim: não alcança outros comandos que apenas citem o caminho
+    local padrao='^[^ ]*/wine-rhino/[^ ]*/wineserver$' i
     pkill -u "$(id -u)" -f "$padrao" || return 0
     for i in {1..20}; do
         pgrep -u "$(id -u)" -f "$padrao" >/dev/null || return 0

@@ -19,8 +19,13 @@ máquina), **tratado aqui**, **aberto** ou **a testar**.
 | Modo Raytraced / render por GPU | aberto | na UHD 620, renderizar pela CPU |
 | Vistas na UHD 620 | confirmado | usa o driver Intel; desempenho com modelos pesados a testar |
 | Sway: diálogos e comandos dividem a tela | tratado aqui | config/sway-rhino.conf |
-| Histórico de comandos vira janela enorme | tratado aqui | `./rhino encaixar-comando` (ensaiado numa cópia) |
+| Histórico de comandos vira janela enorme | tratado aqui | `./rhino encaixar-comando` (aplicado; continuou encaixado depois de reabrir) |
 | Segunda instância quebra com erro do WineDbg | tratado aqui | `abrir` só permite uma e foca a janela |
+| Salvar e reler 3dm; exportar STL, STEP, DXF e OBJ | confirmado | `tests/testar.sh` |
+| Python 3 e captura de vista sombreada | confirmado | `tests/testar.sh` |
+| Grasshopper: criar, salvar e reler definição | confirmado | `tests/testar.sh`; não cobre a tela nem os fios |
+| Exportar pela API (`ExportSelected` sem opções) | aberto | travou o teste numa janela de opções; usar `_-Export` |
+| Aspas do `/runscript` reescritas ao passar pelo Wine | tratado aqui | o teste entrega a linha de comando por um `.bat` |
 | Interface pequena e fontes ásperas | tratado aqui | `./rhino aparencia`; Segoe UI copiada do Windows |
 | Aviso `Using GDI for swapchain presentation` no log | a testar | alguma janela desenhada sem GPU |
 | Teclado ABNT2 ou internacional | a testar | patch 23 cobre um travamento ligado a localidade |
