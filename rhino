@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+# Rhino + Grasshopper no Linux: diagnóstico, compilação do Wine e execução isolada.
+set -euo pipefail
+
+KIT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+UPSTREAM="$KIT/vendor/rhino-linux"
+BASE="${XDG_DATA_HOME:-$HOME/.local/share}/rhino-no-linux"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/rhino-no-linux"
+SBHOME="$BASE/home"                       # a "pasta pessoal" que o Rhino enxerga
+PROJETOS="${RHINO_PROJETOS:-$HOME/Rhino}" # a única pasta sua visível para ele
+RUNTIME="$SBHOME/.local/share/wine-rhino"
+WINE_TAG=wine-11.20
+# Versão do Rhino: RHINO_VERSAO, senão a do último instalador usado, senão 9.
+VERSAO="${RHINO_VERSAO:-$(cat "$BASE/versao" 2>/dev/null || echo 9)}"
+
+erro() { echo "erro: $*" >&2; exit 1; }
+tem_runtime() { [ -x "$RUNTIME/bin/wine" ]; }
+prefixo() { echo "$SBHOME/.wine-rhino$VERSAO"; }
+tem_rhino() { compgen -G "$(prefixo)/drive_c/Program Files/Rhino $VERSAO*/System/Rhino.exe" >/dev/null; }
+usar_versao() { # a partir do nome do instalador: rhino_9.1..., rhino_en-us_8.36...
+    [[ "${1##*/}" =~ ^rhino[_-]([a-z]{2}-[a-z]{2}[_-])?([789])\. ]] || erro "não reconheci a versão pelo nome do arquivo: ${1##*/}"
+    VERSAO="${BASH_REMATCH[2]}"
+    mkdir -p "$BASE" && echo "$VERSAO" > "$BASE/versao"
+}
+
+ENVOLVER=() # comando do sistema que envolve o isolamento
+
+# Executa um comando num ambiente que só vê o sistema (leitura), a pasta própria
+# e a pasta de projetos. A rede fica aberta (licença do Rhino e downloads).
+isolado() {
+    mkdir -p "$SBHOME" "$BASE/tmp" "$PROJETOS"
+    local run="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" resolv
+    resolv="$(readlink -f /etc/resolv.conf)"
+    local args=(
+        --unshare-user --new-session --clearenv
+        --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/sbin /sbin
+        --symlink usr/lib /lib --symlink usr/lib64 /lib64
+        --ro-bind /etc /etc --ro-bind /sys /sys
+        --proc /proc --dev /dev --dev-bind-try /dev/dri /dev/dri
+        --dev-bind-try /dev/ntsync /dev/ntsync --bind /dev/shm /dev/shm
+        --ro-bind-try /var/cache/fontconfig /var/cache/fontconfig
+        --tmpfs /run
+        --bind "$BASE/tmp" /tmp --ro-bind-try /tmp/.X11-unix /tmp/.X11-unix
+        --bind "$SBHOME" "$HOME" --bind "$PROJETOS" "$HOME/Rhino"
+        --ro-bind "$UPSTREAM" /opt/rhino-linux
+        --ro-bind-try "$run/pulse" "$run/pulse"
+        --setenv HOME "$HOME" --setenv USER "$(id -un)" --setenv PATH /usr/bin:/bin:/usr/sbin
+        --setenv LANG "${LANG:-pt_BR.UTF-8}" --setenv XDG_RUNTIME_DIR "$run"
+        --setenv DISPLAY "${DISPLAY:-:0}"
+        --chdir "$HOME"
+    )
+    [[ "$resolv" == /run/* ]] && args+=(--ro-bind "$resolv" "$resolv")
+    [ -n "${XAUTHORITY:-}" ] && [ -f "$XAUTHORITY" ] &&
+        args+=(--ro-bind "$XAUTHORITY" /opt/xauthority --setenv XAUTHORITY /opt/xauthority)
+    local extra=()
+    while [ "$1" != -- ]; do extra+=("$1"); shift; done
+    shift
+    "${ENVOLVER[@]}" bwrap "${args[@]}" "${extra[@]}" -- "$@"
+}
+
+diagnostico() {
+    local falhas=0
+    item() { # descrição, comando de teste, o que fazer
+        if eval "$2" >/dev/null 2>&1; then printf '  ok     %s\n' "$1"
+        else printf '  FALTA  %s -> %s\n' "$1" "$3"; falhas=$((falhas + 1)); fi
+    }
+    echo "Sistema"
+    item "processador x86_64" '[ "$(uname -m)" = x86_64 ]' "arquitetura não suportada"
+    item "Vulkan (loader)" '[ -e /usr/lib/x86_64-linux-gnu/libvulkan.so.1 ]' "sudo apt install libvulkan1"
+    item "Vulkan (driver)" 'ls /usr/share/vulkan/icd.d/*.json' "sudo apt install mesa-vulkan-drivers"
+    item "Xwayland/X11 em uso" '[ -n "${DISPLAY:-}" ]' "ative o Xwayland no compositor"
+    item "isolamento (bubblewrap)" 'bwrap --unshare-user --ro-bind / / true' "sudo apt install bubblewrap"
+    item "cabextract" 'command -v cabextract' "sudo apt install cabextract"
+    item "curl" 'command -v curl' "sudo apt install curl"
+    item "podman (para compilar)" 'command -v podman' "sudo apt install podman"
+    item "15 GB livres" '[ "$(df --output=avail -BG "$HOME" | tail -1 | tr -dc 0-9)" -ge 15 ]' "libere espaço"
+    echo "Rhino"
+    item "código do projeto base" '[ -f "$UPSTREAM/install.sh" ]' "git -C $KIT submodule update --init"
+    item "Wine compilado" tem_runtime "./rhino compilar"
+    item "ambiente preparado" '[ -d "$(prefixo)/drive_c" ]' "./rhino preparar"
+    item "Rhino $VERSAO instalado" tem_rhino "./rhino instalar /caminho/do/instalador.exe"
+    echo "$falhas pendência(s)."
+    [ "$falhas" -eq 0 ]
+}
+
+compilar() {
+    local src="$CACHE/wine-src"
+    mkdir -p "$CACHE/build" "$CACHE/out"
+    [ -d "$src/.git" ] || git clone -q --depth 1 --branch "$WINE_TAG" https://gitlab.winehq.org/wine/wine.git "$src"
+    echo "Wine: $WINE_TAG ($(git -C "$src" rev-parse --short HEAD)); patches: $(git -C "$UPSTREAM" rev-parse --short HEAD)"
+    podman build -q -t rhino-wine-build -f "$KIT/build/Containerfile" "$KIT/build"
+    podman run --rm --network=none -e RUNTIME_PREFIX="$HOME/.local/share/wine-rhino" \
+        -v "$src:/src:ro" -v "$UPSTREAM:/kit:ro" -v "$KIT/build:/scripts:ro" \
+        -v "$CACHE/build:/build" -v "$CACHE/out:/out" \
+        rhino-wine-build bash /scripts/dentro-do-conteiner.sh
+    local feito="$CACHE/out$HOME/.local/share/wine-rhino"
+    [ -s "$feito/lib/wine/x86_64-windows/icu.dll" ] || erro "a compilação não gerou o icu.dll"
+    rm -rf "$RUNTIME"; mkdir -p "$(dirname "$RUNTIME")"; mv "$feito" "$RUNTIME"
+    echo local-build > "$RUNTIME/.rhino-linux-runtime"
+    rm -rf "$CACHE/build/src" "$CACHE/build/obj"
+    echo "Wine pronto em $RUNTIME"
+}
+
+configurar() { # argumentos extras do bwrap -- argumentos extras do install.sh
+    tem_runtime || erro "compile o Wine antes: ./rhino compilar"
+    ! rhino_rodando || erro "feche o Rhino antes"
+    local extra=()
+    while [ "$1" != -- ]; do extra+=("$1"); shift; done
+    shift
+    isolado "${extra[@]}" -- /opt/rhino-linux/install.sh -y --version "$VERSAO" --no-download \
+        --wine "$HOME/.local/share/wine-rhino/bin/wine" "$@"
+}
+
+instalar() {
+    local exe
+    exe="$(readlink -f "${1:-}")"
+    [ -f "$exe" ] || erro "informe o instalador do Rhino: ./rhino instalar ~/Downloads/rhino_..._.exe"
+    local nome="${exe##*/}"
+    usar_versao "$nome"
+    configurar --ro-bind "$exe" "/opt/instalador/$nome" -- --installer "/opt/instalador/$nome"
+    tem_rhino || erro "o instalador terminou, mas o Rhino não apareceu"
+    atalho
+}
+
+atalho() {
+    local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    mkdir -p "$apps"
+    cat > "$apps/rhino-no-linux.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Rhino $VERSAO
+Comment=Rhinoceros e Grasshopper (Wine isolado)
+Exec="$KIT/rhino" abrir %f
+Categories=Graphics;Engineering;
+MimeType=application/x-3dm;
+Terminal=false
+EOF
+    echo "Atalho criado no menu de aplicativos."
+}
+
+na_tomada() {
+    local f
+    for f in /sys/class/power_supply/*; do
+        [ "$(cat "$f/type" 2>/dev/null)" = Mains ] && [ "$(cat "$f/online" 2>/dev/null)" = 1 ] && return 0
+    done
+    return 1
+}
+
+# Na tomada, mantém o perfil de energia "performance" até o Rhino fechar.
+modo_desempenho() {
+    na_tomada && powerprofilesctl list 2>/dev/null | grep -q 'performance:' || return 0
+    ENVOLVER=(powerprofilesctl launch --profile performance --reason "Rhino aberto" --)
+}
+
+# Tamanho da interface (100-300 %) e suavização ClearType das fontes.
+aparencia() {
+    local escala="${1:-125}" conf="$SBHOME/.config/rhino-linux/config" valor
+    [[ "$escala" =~ ^[0-9]+$ ]] && [ "$escala" -ge 100 ] && [ "$escala" -le 300 ] || erro "escala entre 100 e 300"
+    [ -f "$conf" ] || erro "prepare o ambiente antes: ./rhino preparar"
+    sed -i '/^RHINO_SCALE=/d' "$conf" && echo "RHINO_SCALE=\"$escala\"" >> "$conf"
+    for valor in FontSmoothing:REG_SZ:2 FontSmoothingType:REG_DWORD:2 FontSmoothingGamma:REG_DWORD:1400; do
+        IFS=: read -r nome tipo dado <<< "$valor"
+        isolado --setenv WINEPREFIX "$HOME/.wine-rhino$VERSAO" --setenv WINEDEBUG -all -- \
+            "$HOME/.local/share/wine-rhino/bin/wine" reg add 'HKCU\Control Panel\Desktop' /v "$nome" /t "$tipo" /d "$dado" /f >/dev/null
+    done
+    echo "Interface em $escala %. Feche e abra o Rhino para aplicar."
+}
+
+# Cada isolamento é um mundo à parte: um segundo Rhino não consegue falar com o
+# primeiro e quebra. Por isso só existe um por vez.
+rhino_rodando() { pgrep -u "$(id -u)" -f "Rhino $VERSAO[^/]*.System.Rhino\.exe" >/dev/null; }
+
+ja_aberto() {
+    swaymsg "[class=\"^rhino$VERSAO\" title=\"(^Rhino [0-9] (-|Evaluation|Commercial|Educational)| - Rhino [0-9])\"] focus" >/dev/null 2>&1 || true
+    local aviso="O Rhino já está aberto."
+    [ -z "${1:-}" ] || aviso="$aviso Abra o arquivo por File > Open."
+    notify-send "Rhino" "$aviso" 2>/dev/null || true
+    echo "$aviso"
+}
+
+# Um wineserver que sobrou de uma sessão anterior também pertence a outro isolamento.
+encerrar_sobras() {
+    local padrao='wine-rhino/.*wineserver' i
+    pkill -u "$(id -u)" -f "$padrao" || return 0
+    for i in {1..20}; do
+        pgrep -u "$(id -u)" -f "$padrao" >/dev/null || return 0
+        sleep 0.5
+    done
+    erro "não consegui encerrar o Wine anterior; rode ./rhino parar"
+}
+
+encaixar_comando() {
+    ! rhino_rodando || erro "feche o Rhino antes (ele regrava o arquivo ao sair)"
+    local xml
+    xml="$(prefixo)/drive_c/users/$(id -un)/AppData/Roaming/McNeel/Rhinoceros/$VERSAO.0/settings/Scheme__Default/containers.xml"
+    [ -f "$xml" ] || erro "abra e feche o Rhino uma vez antes"
+    python3 -I "$KIT/build/encaixar-comando.py" "$xml"
+}
+
+abrir() {
+    tem_rhino || erro "o Rhino ainda não está instalado (veja ./rhino diagnostico)"
+    local arquivo=()
+    if [ -n "${1:-}" ]; then
+        local f; f="$(readlink -f "$1")"
+        [[ "$f" == "$(readlink -f "$PROJETOS")"/* ]] || erro "mova o arquivo para $PROJETOS; o Rhino só enxerga essa pasta"
+        arquivo=("$HOME/Rhino/${f#"$(readlink -f "$PROJETOS")"/}")
+    fi
+    # A trava vale enquanto este script vive, isto é, até o Rhino fechar.
+    exec 9>"$BASE/abrir.lock"
+    if ! flock -n 9 || rhino_rodando; then ja_aberto "${1:-}"; return 0; fi
+    encerrar_sobras
+    modo_desempenho
+    isolado -- "$HOME/.local/bin/rhino-linux" --version "$VERSAO" "${arquivo[@]}" 9>&-
+}
+
+case "${1:-}" in
+    diagnostico) diagnostico ;;
+    compilar) compilar ;;
+    preparar) configurar -- ;;
+    instalar) instalar "${2:-}" ;;
+    abrir) abrir "${2:-}" ;;
+    encaixar-comando) encaixar_comando ;;
+    aparencia) aparencia "${2:-}" ;;
+    parar) isolado -- "$HOME/.local/bin/rhino-linux" --version "$VERSAO" --stop ;;
+    shell) isolado -- /bin/bash ;;
+    *) cat <<EOF
+uso: ./rhino <comando>
+  diagnostico        mostra o que falta
+  compilar           compila o Wine com os ajustes para Rhino (demorado, uma vez)
+  preparar           cria o ambiente Windows do Rhino
+  instalar ARQ.exe   instala o Rhino com o instalador da McNeel
+  abrir [ARQ.3dm]    abre o Rhino (arquivos em $PROJETOS)
+  aparencia [100-300] tamanho da interface (padrão 125) e fontes suaves
+  encaixar-comando   conserta o histórico de comandos que abre como janela enorme
+  parar              encerra o Rhino
+  shell              terminal dentro do isolamento
+EOF
+    ;;
+esac

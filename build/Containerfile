@@ -1,0 +1,9 @@
+# Ambiente de compilação do Wine; nada disso é instalado no sistema.
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential bison flex gettext pkg-config patch xz-utils ca-certificates \
+    gcc-mingw-w64 g++-mingw-w64 \
+    libx11-dev libxext-dev libxcomposite-dev libxdamage-dev libxrandr-dev libxi-dev \
+    libxcursor-dev libxfixes-dev libxinerama-dev libxrender-dev libxxf86vm-dev libxkbfile-dev \
+    libgl-dev libegl-dev libvulkan-dev libfreetype-dev libfontconfig-dev libgnutls28-dev \
+    libdbus-1-dev libcups2-dev libpulse-dev libasound2-dev libudev-dev libusb-1.0-0-dev libunwind-dev libkrb5-dev

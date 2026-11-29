@@ -1,0 +1,3 @@
+[submodule "vendor/rhino-linux"]
+	path = vendor/rhino-linux
+	url = https://github.com/Jabern/rhino-linux.git
