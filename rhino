@@ -125,12 +125,16 @@ instalar() {
 atalho() {
     local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
     mkdir -p "$apps"
+    # ícone que o projeto base extrai do Rhino instalado
+    local icone="$SBHOME/.local/share/icons/hicolor/256x256/apps/rhino-on-linux-rhino$VERSAO.png"
+    [ -f "$icone" ] || icone=applications-graphics
     cat > "$apps/rhino-no-linux.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Rhino $VERSAO
 Comment=Rhinoceros e Grasshopper (Wine isolado)
 Exec="$KIT/rhino" abrir %f
+Icon=$icone
 Categories=Graphics;Engineering;
 MimeType=application/x-3dm;
 Terminal=false
@@ -150,6 +154,13 @@ na_tomada() {
 modo_desempenho() {
     na_tomada && powerprofilesctl list 2>/dev/null | grep -q 'performance:' || return 0
     ENVOLVER=(powerprofilesctl launch --profile performance --reason "Rhino aberto" --)
+}
+
+# No Sway, impede que a busca do Grasshopper feche sozinha (build/ajudante-sway.py).
+iniciar_ajudante() {
+    [ -n "${SWAYSOCK:-}" ] || return 0
+    python3 -I "$KIT/build/ajudante-sway.py" 9>&- &
+    trap "kill $! 2>/dev/null || true" EXIT
 }
 
 # Tamanho da interface (100-300 %) e suavização ClearType das fontes.
@@ -211,6 +222,7 @@ abrir() {
     if ! flock -n 9 || rhino_rodando; then ja_aberto "${1:-}"; return 0; fi
     encerrar_sobras
     modo_desempenho
+    iniciar_ajudante
     isolado -- "$HOME/.local/bin/rhino-linux" --version "$VERSAO" "${arquivo[@]}" 9>&-
 }
 
