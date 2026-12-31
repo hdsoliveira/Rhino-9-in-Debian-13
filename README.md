@@ -1,55 +1,125 @@
-# Rhino 9 no Debian 13
+# Rhinoceros 3D on Linux
 
-Rhinoceros 9 com Grasshopper no Linux, usando um Wine compilado localmente com os patches de
-[Jabern/rhino-linux](https://github.com/Jabern/rhino-linux), em ambiente isolado.
+**Rhino 9 and Grasshopper running on Debian 13, in a sandboxed, locally built Wine.**
 
-Testado com Rhino 9.1.26315.13001 (avaliação), Debian 13, Sway com Xwayland,
-Intel UHD 620 (ThinkPad T480). Não há suporte oficial da McNeel.
+This is my ongoing journey to make Rhino run well on Linux. I worked on it with
+[Claude Code](https://claude.com/claude-code), and we have made significant progress: Rhino
+opens, models, saves and exports, and Grasshopper and Python 3 work.
 
-## Instalação
+It builds on [Jabern/rhino-linux](https://github.com/Jabern/rhino-linux), which provides the Wine
+patches and the installer that make this possible. This repository adds a local Wine build, a
+sandbox, fixes for the Sway window manager and an automated test.
 
-Pacotes do sistema: `bubblewrap podman cabextract curl libvulkan1 mesa-vulkan-drivers xwayland`.
+> Unofficial project, not affiliated with or endorsed by Robert McNeel & Associates, who do not
+> support Rhino on Linux. No Rhino files are included: you need your own installer and a license
+> or evaluation.
+
+## Tested setup
+
+| | |
+|---|---|
+| Rhino | 9.1.26315.13001 (evaluation), with Grasshopper |
+| System | Debian GNU/Linux 13 (trixie), x86_64, kernel 6.12 |
+| Desktop | SwayFX 0.5.3 (based on Sway 1.11), Wayland with Xwayland |
+| Computer | ThinkPad T480, Intel Core i7-8650U, Intel UHD 620, 62 GB of RAM |
+| Wine | 11.20 with the rhino-linux patches |
+
+This is the only setup tested. The script also accepts Rhino 7 and 8 installers, but I have not
+tried them here.
+
+## What works
+
+Checked by the automated test, run inside Rhino on 29 November 2026:
+
+- modelling, and saving and reopening `.3dm` files
+- exporting STL, STEP, DXF and OBJ
+- Python 3 scripts
+- capturing a shaded view
+- creating, saving and reopening a Grasshopper definition
+
+## What does not work, or is untested
+
+- Raytraced mode and GPU rendering do not work on this Intel GPU
+- plug-ins that need a USB dongle, or have their own Cloud Zoo license
+- other plug-ins, heavy models and Brazilian/international keyboards are untested
+- a Rhino or Wine update may break things
+
+The full list is in [docs/PROBLEMAS.md](docs/PROBLEMAS.md) (in Portuguese).
+
+## How it works
+
+1. **Wine is compiled on your machine**, in a Podman container without network access during the
+   build, from the official Wine source plus the rhino-linux patches.
+2. **Rhino runs in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox.** It sees the
+   system read-only, its own private home, and one folder of yours: `~/Rhino`.
+3. **One script, `./rhino`, does everything**: checks, build, installation and launch.
+4. **On Sway, a small helper** keeps Grasshopper's component search from closing by itself.
+
+## Install
+
+You need about 15 GB of free space.
 
 ```bash
-git clone --recurse-submodules <este-repositório> && cd <pasta>
-./rhino diagnostico
-./rhino compilar                              # uma vez; cerca de uma hora no i7-8650U
-./rhino preparar                              # cria o ambiente Windows
-./rhino instalar ~/Downloads/rhino_9.x.exe    # instalador baixado de rhino3d.com
-./rhino abrir                                 # ou pelo menu de aplicativos
+sudo apt install git bubblewrap podman cabextract curl libvulkan1 mesa-vulkan-drivers xwayland
+
+git clone --recurse-submodules https://github.com/hdsoliveira/Rhino-9-in-Debian-13.git
+cd Rhino-9-in-Debian-13
+
+./rhino diagnostico                           # show what is missing
+./rhino compilar                              # build Wine, once; about an hour on the i7-8650U
+./rhino preparar                              # create the Windows environment
+./rhino instalar ~/Downloads/rhino_9.x.exe    # installer downloaded from rhino3d.com
+./rhino abrir                                 # or use the applications menu
 ```
 
-É preciso ter uma licença (ou avaliação) do Rhino.
+## Use
 
-## Uso
+The commands and messages are in Portuguese:
 
-| Comando | O que faz |
+| Command | What it does |
 |---|---|
-| `./rhino abrir [arquivo.3dm]` | abre o Rhino (uma única instância) |
-| `./rhino aparencia 125` | tamanho da interface (100 a 300 %) e ClearType |
-| `./rhino encaixar-comando` | encaixa o histórico de comandos que abre como janela enorme |
-| `./rhino parar` | encerra o Rhino |
-| `./rhino shell` | terminal dentro do isolamento |
+| `./rhino diagnostico` | check the system and list what is missing |
+| `./rhino abrir [file.3dm]` | open Rhino (one instance at a time) |
+| `./rhino aparencia 125` | interface size (100 to 300%) and font smoothing |
+| `./rhino encaixar-comando` | dock the command history if it opens as a huge window |
+| `./rhino parar` | stop Rhino |
+| `./rhino shell` | open a terminal inside the sandbox |
 
-Seus modelos ficam em `~/Rhino` (no Rhino: `Z:\\home\\SEU_USUARIO\\Rhino`); é a única pasta
-sua que o Rhino enxerga. Todo o resto fica em `~/.local/share/rhino-no-linux`.
+Keep your models in `~/Rhino`; inside Rhino it is `Z:\home\YOUR_USER\Rhino`. Everything else
+lives in `~/.local/share/rhino-no-linux`.
 
-Na tomada, `abrir` ativa o perfil de energia `performance` enquanto o Rhino estiver aberto.
+When plugged in, `abrir` uses the `performance` power profile while Rhino is open.
 
-## Sway
+**Sway:** copy the rules in [config/sway-rhino.conf](config/sway-rhino.conf) to
+`~/.config/sway/config`. The main window is tiled; dialogs and panels float.
 
-Copie as regras de [config/sway-rhino.conf](config/sway-rhino.conf) para `~/.config/sway/config`:
-a janela principal fica lado a lado; comandos, painéis e diálogos flutuam.
+## Security
 
-## Fontes
+The sandbox limits which files Rhino can reach, but it is not complete isolation:
 
-Para o visual do Windows, copie `segoe*.ttf` e `seguisym.ttf` de uma instalação do Windows
-(observe a licença) para `~/.local/share/rhino-no-linux/home/.wine-rhino9/drive_c/windows/Fonts/`.
+- the network stays open, for licensing and downloads
+- through Xwayland, a program can observe other X11 windows (not native Wayland ones)
+- setup downloads components from WineHQ, Microsoft and GitHub, listed in
+  [docs/PROBLEMAS.md](docs/PROBLEMAS.md)
 
-## Teste
+Before reporting a problem, remove personal data and license details from logs and screenshots.
 
-Com o Rhino fechado, `./tests/testar.sh` abre o programa, modela uma caixa, salva e relê o
-arquivo, exporta, captura a vista, grava uma definição do Grasshopper e fecha. Os
-resultados ficam em `~/Rhino/teste`.
+## Test
 
-Problemas conhecidos: [docs/PROBLEMAS.md](docs/PROBLEMAS.md).
+With Rhino closed:
+
+```bash
+./tests/testar.sh
+```
+
+It opens Rhino, runs the checks listed above, writes the results to `~/Rhino/teste` and closes.
+
+## Credits
+
+- [Jabern/rhino-linux](https://github.com/Jabern/rhino-linux), by Giang Nguyen: patches and
+  installer (scripts MIT, Wine patches LGPL 2.1 or later)
+- [Wine](https://www.winehq.org) and [DXVK](https://github.com/doitsujin/dxvk)
+- The Rhino on Linux threads in the [McNeel forum](https://discourse.mcneel.com/t/rhino-on-linux/8820)
+- Developed with [Claude Code](https://claude.com/claude-code)
+
+Rhinoceros, Rhino and Grasshopper are trademarks of Robert McNeel & Associates.
